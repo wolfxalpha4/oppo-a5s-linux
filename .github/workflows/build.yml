@@ -1,29 +1,31 @@
-name: Build Debian Bookworm + NetHunter Kernel for Oppo A5s (CPH1909)
+name: Build Oppo A5s (CPH1909) 4.9.77+ NetHunter Kernel & Boot Image
 
 on:
   workflow_dispatch:
   push:
     branches:
       - main
+    paths-ignore:
+      - '.github/workflows/debian-rootfs.yml'
 
 permissions:
   contents: write
 
 jobs:
   build-kernel:
-    name: Build 4.9.77+ NetHunter Kernel (CPH1909)
+    name: Build 4.9.77+ NetHunter Kernel + Boot Image (CPH1909)
     runs-on: ubuntu-22.04
     steps:
       - name: Checkout repo
         uses: actions/checkout@v4
 
-      - name: Install kernel build dependencies
+      - name: Install build dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            bc bison build-essential ccache curl flex git gzip \
-            libelf-dev libncurses5-dev libssl-dev lz4 python2 python3 \
-            rsync xz-utils zlib1g-dev
+            bc bison build-essential ccache cpio curl flex \
+            gcc-aarch64-linux-gnu git gzip libelf-dev libncurses5-dev \
+            libssl-dev lz4 python2 python3 rsync xz-utils zip zlib1g-dev
           sudo ln -sf /usr/bin/python2 /usr/local/bin/python
 
       - name: Download AOSP GCC 4.9 aarch64 toolchain
@@ -32,11 +34,16 @@ jobs:
           curl -sSL "https://android.googlesource.com/platform/prebuilts/gcc/linux-x86/aarch64/aarch64-linux-android-4.9/+archive/refs/tags/android-9.0.0_r46.tar.gz" \
             | tar -xz -C "$GITHUB_WORKSPACE/gcc49"
 
-      - name: Clone Oppo A5s kernel source & apply NetHunter patches
+      - name: Clone Oppo A5s kernel source & patch build issues + NetHunter
         run: |
           git clone --depth 1 https://github.com/oppo-source/A5S-8.1-kernel-source.git "$GITHUB_WORKSPACE/kernel"
           cd "$GITHUB_WORKSPACE/kernel"
           echo "+" > .scmversion
+
+          # Relax -Werror in Makefiles and fix helio-dvfsrc include path
+          find . -name "Makefile*" -exec sed -i 's/-Werror\([[:space:]]\|$\)/-Wno-error\1/g' {} +
+          sed -i 's|power/\$(CONFIG_MTK_PLATFORM)\\|power/$(MTK_PLATFORM)/|' drivers/devfreq/Makefile
+          echo 'ccflags-y += -I$(srctree)/drivers/devfreq' >> drivers/devfreq/Makefile
 
           for p in \
             4.14/fix-ath9k-naming-conflict.patch \
@@ -56,7 +63,7 @@ jobs:
           make ARCH=arm64 CROSS_COMPILE="$GITHUB_WORKSPACE/gcc49/bin/aarch64-linux-android-" HOSTCFLAGS="-fcommon" python=python2 olddefconfig
           make ARCH=arm64 CROSS_COMPILE="$GITHUB_WORKSPACE/gcc49/bin/aarch64-linux-android-" HOSTCFLAGS="-fcommon" python=python2 kernelrelease
 
-      - name: Compile kernel Image.gz and pack Image.gz-dtb
+      - name: Compile kernel Image.gz, initrd.img, and boot-linux-a5s.img
         run: |
           cd "$GITHUB_WORKSPACE/kernel"
           make -j$(nproc) ARCH=arm64 \
@@ -65,121 +72,35 @@ jobs:
             KCFLAGS="-Wno-error" \
             python=python2 \
             Image.gz
+
           cat arch/arm64/boot/Image.gz "$GITHUB_WORKSPACE/stock.dtb" > "$GITHUB_WORKSPACE/Image.gz-dtb"
-          ls -lh arch/arm64/boot/Image.gz "$GITHUB_WORKSPACE/Image.gz-dtb"
 
-      - name: Upload kernel artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: a5s-kernel
-          path: Image.gz-dtb
+          cd "$GITHUB_WORKSPACE"
+          mkdir -p initrd_root/dev initrd_root/proc initrd_root/sys initrd_root/mnt
+          aarch64-linux-gnu-gcc -static -Os -Wall scripts/initrd_init.c -o initrd_root/init
+          chmod +x initrd_root/init
+          (cd initrd_root && find . | cpio -H newc -o | gzip -9 > "$GITHUB_WORKSPACE/initrd.img")
 
-  build-debian-rootfs:
-    name: Build Debian 12 Bookworm arm64 RootFS & Helpers
-    runs-on: ubuntu-22.04
-    steps:
-      - name: Checkout repo
-        uses: actions/checkout@v4
-
-      - name: Install debootstrap, QEMU, and cross-compiler
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            binfmt-support cpio debootstrap gcc-aarch64-linux-gnu gzip \
-            qemu-user-static squashfs-tools tar unzip zip
-          sudo update-binfmts --enable qemu-aarch64 || true
-
-      - name: Compile static initrd init, fb_refresh, and powerd
-        run: |
-          mkdir -p "$GITHUB_WORKSPACE/helpers"
-          aarch64-linux-gnu-gcc -static -Os -Wall scripts/initrd_init.c -o "$GITHUB_WORKSPACE/helpers/init"
-          aarch64-linux-gnu-gcc -O2 -Wall scripts/fb_refresh.c -o "$GITHUB_WORKSPACE/helpers/fb_refresh"
-          aarch64-linux-gnu-gcc -static -nostdlib -Os scripts/powerd.c -o "$GITHUB_WORKSPACE/helpers/powerd"
-          chmod +x "$GITHUB_WORKSPACE/helpers/"*
-
-      - name: Build Debian 12 Bookworm arm64 rootfs via debootstrap + chroot
-        run: |
-          mkdir -p "$GITHUB_WORKSPACE/rootfs"
-          sudo debootstrap --arch=arm64 --foreign bookworm "$GITHUB_WORKSPACE/rootfs" http://deb.debian.org/debian
-          sudo cp /usr/bin/qemu-aarch64-static "$GITHUB_WORKSPACE/rootfs/usr/bin/"
-          sudo chroot "$GITHUB_WORKSPACE/rootfs" /debootstrap/debootstrap --second-stage
-
-          sudo mount --bind /dev "$GITHUB_WORKSPACE/rootfs/dev"
-          sudo mount -t proc proc "$GITHUB_WORKSPACE/rootfs/proc"
-          sudo mount -t sysfs sysfs "$GITHUB_WORKSPACE/rootfs/sys"
-
-          sudo cp "$GITHUB_WORKSPACE/helpers/fb_refresh" "$GITHUB_WORKSPACE/rootfs/usr/bin/fb_refresh"
-          sudo cp "$GITHUB_WORKSPACE/helpers/powerd" "$GITHUB_WORKSPACE/rootfs/usr/bin/powerd"
-          sudo cp overlay/usr/bin/batt overlay/usr/bin/sleep-toggle "$GITHUB_WORKSPACE/rootfs/usr/bin/"
-          sudo cp overlay/etc/udhcpd.conf "$GITHUB_WORKSPACE/rootfs/etc/udhcpd.conf"
-          sudo mkdir -p "$GITHUB_WORKSPACE/rootfs/etc/X11/xorg.conf.d"
-          sudo cp overlay/etc/X11/xorg.conf.d/10-fbdev.conf "$GITHUB_WORKSPACE/rootfs/etc/X11/xorg.conf.d/10-fbdev.conf"
-          sudo chmod +x "$GITHUB_WORKSPACE/rootfs/usr/bin/fb_refresh" "$GITHUB_WORKSPACE/rootfs/usr/bin/powerd" "$GITHUB_WORKSPACE/rootfs/usr/bin/batt" "$GITHUB_WORKSPACE/rootfs/usr/bin/sleep-toggle"
-
-          sudo cp debian_setup.sh "$GITHUB_WORKSPACE/rootfs/tmp/debian_setup.sh"
-          sudo chmod +x "$GITHUB_WORKSPACE/rootfs/tmp/debian_setup.sh"
-          sudo chroot "$GITHUB_WORKSPACE/rootfs" /tmp/debian_setup.sh
-          sudo rm -f "$GITHUB_WORKSPACE/rootfs/tmp/debian_setup.sh"
-
-          sudo umount -lf "$GITHUB_WORKSPACE/rootfs/dev" "$GITHUB_WORKSPACE/rootfs/proc" "$GITHUB_WORKSPACE/rootfs/sys" || true
-
-      - name: Build initrd, squashfs, and tarball
-        run: |
-          mkdir -p "$GITHUB_WORKSPACE/initrd_root/dev" "$GITHUB_WORKSPACE/initrd_root/proc" "$GITHUB_WORKSPACE/initrd_root/sys" "$GITHUB_WORKSPACE/initrd_root/mnt"
-          cp "$GITHUB_WORKSPACE/helpers/init" "$GITHUB_WORKSPACE/initrd_root/init"
-          (cd "$GITHUB_WORKSPACE/initrd_root" && find . | cpio -H newc -o | gzip -9 > "$GITHUB_WORKSPACE/initrd.img")
-
-          sudo mksquashfs "$GITHUB_WORKSPACE/rootfs" "$GITHUB_WORKSPACE/debian-a5s-rootfs.sqfs" -comp xz -b 262144 -noappend
-          sudo chown "$(id -u):$(id -g)" "$GITHUB_WORKSPACE/debian-a5s-rootfs.sqfs"
-          sudo tar -C "$GITHUB_WORKSPACE/rootfs" -czf "$GITHUB_WORKSPACE/debian-a5s-rootfs.tar.gz" .
-          sudo chown "$(id -u):$(id -g)" "$GITHUB_WORKSPACE/debian-a5s-rootfs.tar.gz"
-          ls -lh "$GITHUB_WORKSPACE/initrd.img" "$GITHUB_WORKSPACE/debian-a5s-rootfs.sqfs" "$GITHUB_WORKSPACE/debian-a5s-rootfs.tar.gz"
-
-      - name: Upload rootfs & initrd artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: a5s-debian-rootfs
-          path: |
-            initrd.img
-            debian-a5s-rootfs.sqfs
-            debian-a5s-rootfs.tar.gz
-
-  package:
-    name: Package Oppo A5s Recovery Boot & Release
-    needs: [build-kernel, build-debian-rootfs]
-    runs-on: ubuntu-22.04
-    steps:
-      - name: Checkout repo
-        uses: actions/checkout@v4
-
-      - name: Download build artifacts
-        uses: actions/download-artifact@v4
-        with:
-          path: artifacts
-
-      - name: Build boot-linux-a5s.img & bundle zip
-        run: |
           mkdir -p dist
-          python3 scripts/make_bootimg.py artifacts/a5s-kernel/Image.gz-dtb artifacts/a5s-debian-rootfs/initrd.img dist/boot-linux-a5s.img
-          cp artifacts/a5s-debian-rootfs/debian-a5s-rootfs.sqfs dist/
-          cp artifacts/a5s-debian-rootfs/debian-a5s-rootfs.tar.gz dist/
+          cp Image.gz-dtb initrd.img dist/
+          python3 scripts/make_bootimg.py Image.gz-dtb initrd.img dist/boot-linux-a5s.img
           ls -lh dist/
-          cd dist && zip -r9 ../oppo-a5s-debian-bundle.zip boot-linux-a5s.img debian-a5s-rootfs.sqfs
 
-      - name: Upload final bundle
+      - name: Upload kernel & boot artifact
         uses: actions/upload-artifact@v4
         with:
-          name: oppo-a5s-debian-bundle
+          name: oppo-a5s-kernel-boot
           path: |
-            oppo-a5s-debian-bundle.zip
-            dist/debian-a5s-rootfs.tar.gz
+            dist/Image.gz-dtb
+            dist/initrd.img
+            dist/boot-linux-a5s.img
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0-deb-${{ github.run_number }}
-          name: Debian Bookworm + NetHunter Kernel for Oppo A5s (CPH1909) - Build #${{ github.run_number }}
+          tag_name: v1.0-kernel-${{ github.run_number }}
+          name: Oppo A5s (CPH1909) 4.9.77+ NetHunter Kernel & Boot - #${{ github.run_number }}
           files: |
             dist/boot-linux-a5s.img
-            dist/debian-a5s-rootfs.sqfs
-            dist/debian-a5s-rootfs.tar.gz
+            dist/Image.gz-dtb
+            dist/initrd.img
