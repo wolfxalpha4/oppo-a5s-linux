@@ -44,6 +44,7 @@ jobs:
           find . -name "Makefile*" -exec sed -i 's/-Werror\([[:space:]]\|$\)/-Wno-error\1/g' {} +
           sed -i 's/-DVENDOR_EDIT/-DVENDOR_EDIT -DODM_WT_EDIT/g' Makefile
           sed -i '/oppo_seccommon_drivers/d' drivers/input/Makefile
+          find drivers/input/touchscreen/mediatek/ipio_touch_mmi -name "Makefile*" -exec sed -i 's/ipio_touch_driver/ipio_touch_mmi/g' {} +
           sed -i 's|power/\$(CONFIG_MTK_PLATFORM)\\|power/$(MTK_PLATFORM)/|' drivers/devfreq/Makefile
           echo 'ccflags-y += -I$(srctree)/drivers/devfreq' >> drivers/devfreq/Makefile
 
