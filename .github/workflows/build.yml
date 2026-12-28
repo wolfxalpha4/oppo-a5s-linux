@@ -40,8 +40,9 @@ jobs:
           cd "$GITHUB_WORKSPACE/kernel"
           echo "+" > .scmversion
 
-          # Relax -Werror in Makefiles, drop missing oppo_seccommon_drivers, and fix helio-dvfsrc include path
+          # Relax -Werror in Makefiles, define -DODM_WT_EDIT, drop missing oppo_seccommon_drivers, and fix helio-dvfsrc include path
           find . -name "Makefile*" -exec sed -i 's/-Werror\([[:space:]]\|$\)/-Wno-error\1/g' {} +
+          sed -i 's/-DVENDOR_EDIT/-DVENDOR_EDIT -DODM_WT_EDIT/g' Makefile
           sed -i '/oppo_seccommon_drivers/d' drivers/input/Makefile
           sed -i 's|power/\$(CONFIG_MTK_PLATFORM)\\|power/$(MTK_PLATFORM)/|' drivers/devfreq/Makefile
           echo 'ccflags-y += -I$(srctree)/drivers/devfreq' >> drivers/devfreq/Makefile
@@ -61,8 +62,8 @@ jobs:
 
           cp "$GITHUB_WORKSPACE/kernel.config" .config
           ./scripts/config --enable 88XXAU
-          make ARCH=arm64 CROSS_COMPILE="$GITHUB_WORKSPACE/gcc49/bin/aarch64-linux-android-" HOSTCFLAGS="-fcommon" python=python2 olddefconfig
-          make ARCH=arm64 CROSS_COMPILE="$GITHUB_WORKSPACE/gcc49/bin/aarch64-linux-android-" HOSTCFLAGS="-fcommon" python=python2 kernelrelease
+          make ARCH=arm64 CROSS_COMPILE="$GITHUB_WORKSPACE/gcc49/bin/aarch64-linux-android-" HOSTCFLAGS="-fcommon" ODM_WT_EDIT=yes python=python2 olddefconfig
+          make ARCH=arm64 CROSS_COMPILE="$GITHUB_WORKSPACE/gcc49/bin/aarch64-linux-android-" HOSTCFLAGS="-fcommon" ODM_WT_EDIT=yes python=python2 kernelrelease
 
       - name: Compile kernel Image.gz, initrd.img, and boot-linux-a5s.img
         run: |
@@ -71,6 +72,7 @@ jobs:
             CROSS_COMPILE="$GITHUB_WORKSPACE/gcc49/bin/aarch64-linux-android-" \
             HOSTCFLAGS="-fcommon" \
             KCFLAGS="-Wno-error" \
+            ODM_WT_EDIT=yes \
             python=python2 \
             Image.gz
 
