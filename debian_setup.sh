@@ -19,6 +19,12 @@ deb http://deb.debian.org/debian-security bookworm-security main contrib non-fre
 deb http://deb.debian.org/debian bookworm-updates main contrib non-free non-free-firmware
 EOF
 
+cat > /usr/sbin/policy-rc.d <<'EOF'
+#!/bin/sh
+exit 101
+EOF
+chmod +x /usr/sbin/policy-rc.d
+
 apt-get update
 apt-get install -y --no-install-recommends \
   systemd systemd-sysv udev kmod dbus sudo nano ca-certificates curl wget \
@@ -217,7 +223,9 @@ chown mc:mc /home/mc/.xinitrc
 chmod +x /home/mc/.xinitrc
 
 systemctl set-default graphical.target
+systemctl disable udhcpd || true
 systemctl enable ssh a5s-usb0 a5s-udhcpd a5s-fb-refresh a5s-powerd a5s-mtk-wifi a5s-x11
+rm -f /usr/sbin/policy-rc.d
 
 # Trim image size so Debian Bookworm fits comfortably inside /cache (~242 MB)
 apt-get clean

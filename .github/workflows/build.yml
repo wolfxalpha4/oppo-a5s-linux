@@ -40,8 +40,9 @@ jobs:
           cd "$GITHUB_WORKSPACE/kernel"
           echo "+" > .scmversion
 
-          # Relax -Werror in Makefiles and fix helio-dvfsrc include path
+          # Relax -Werror in Makefiles, drop missing oppo_seccommon_drivers, and fix helio-dvfsrc include path
           find . -name "Makefile*" -exec sed -i 's/-Werror\([[:space:]]\|$\)/-Wno-error\1/g' {} +
+          sed -i '/oppo_seccommon_drivers/d' drivers/input/Makefile
           sed -i 's|power/\$(CONFIG_MTK_PLATFORM)\\|power/$(MTK_PLATFORM)/|' drivers/devfreq/Makefile
           echo 'ccflags-y += -I$(srctree)/drivers/devfreq' >> drivers/devfreq/Makefile
 
