@@ -40,7 +40,7 @@ jobs:
           cd "$GITHUB_WORKSPACE/kernel"
           echo "+" > .scmversion
 
-          # Relax -Werror in Makefiles, define -DODM_WT_EDIT, drop missing oppo_seccommon_drivers, and fix helio-dvfsrc include path
+          # Relax -Werror in Makefiles, define -DODM_WT_EDIT, drop missing oppo_seccommon_drivers, fix include paths
           find . -name "Makefile*" -exec sed -i 's/-Werror\([[:space:]]\|$\)/-Wno-error\1/g' {} +
           sed -i 's/-DVENDOR_EDIT/-DVENDOR_EDIT -DODM_WT_EDIT/g' Makefile
           sed -i '/oppo_seccommon_drivers/d' drivers/input/Makefile
@@ -61,15 +61,16 @@ jobs:
             find drivers/net/wireless/realtek/rtl8812au -type f -exec sed -i 's/\bis_space\b/rtw_is_space/g' {} +
           fi
 
-          cp "$GITHUB_WORKSPACE/kernel.config" .config
-          ./scripts/config --enable 88XXAU
-          make ARCH=arm64 CROSS_COMPILE="$GITHUB_WORKSPACE/gcc49/bin/aarch64-linux-android-" HOSTCFLAGS="-fcommon" ODM_WT_EDIT=yes python=python2 olddefconfig
-          make ARCH=arm64 CROSS_COMPILE="$GITHUB_WORKSPACE/gcc49/bin/aarch64-linux-android-" HOSTCFLAGS="-fcommon" ODM_WT_EDIT=yes python=python2 kernelrelease
+          mkdir -p "$GITHUB_WORKSPACE/kout"
+          cp "$GITHUB_WORKSPACE/kernel.config" "$GITHUB_WORKSPACE/kout/.config"
+          ./scripts/config --file "$GITHUB_WORKSPACE/kout/.config" --enable 88XXAU
+          make O="$GITHUB_WORKSPACE/kout" ARCH=arm64 CROSS_COMPILE="$GITHUB_WORKSPACE/gcc49/bin/aarch64-linux-android-" HOSTCFLAGS="-fcommon" ODM_WT_EDIT=yes python=python2 olddefconfig
+          make O="$GITHUB_WORKSPACE/kout" ARCH=arm64 CROSS_COMPILE="$GITHUB_WORKSPACE/gcc49/bin/aarch64-linux-android-" HOSTCFLAGS="-fcommon" ODM_WT_EDIT=yes python=python2 kernelrelease
 
       - name: Compile kernel Image.gz, initrd.img, and boot-linux-a5s.img
         run: |
           cd "$GITHUB_WORKSPACE/kernel"
-          make -j$(nproc) ARCH=arm64 \
+          make -j$(nproc) O="$GITHUB_WORKSPACE/kout" ARCH=arm64 \
             CROSS_COMPILE="$GITHUB_WORKSPACE/gcc49/bin/aarch64-linux-android-" \
             HOSTCFLAGS="-fcommon" \
             KCFLAGS="-Wno-error" \
@@ -77,7 +78,7 @@ jobs:
             python=python2 \
             Image.gz
 
-          cat arch/arm64/boot/Image.gz "$GITHUB_WORKSPACE/stock.dtb" > "$GITHUB_WORKSPACE/Image.gz-dtb"
+          cat "$GITHUB_WORKSPACE/kout/arch/arm64/boot/Image.gz" "$GITHUB_WORKSPACE/stock.dtb" > "$GITHUB_WORKSPACE/Image.gz-dtb"
 
           cd "$GITHUB_WORKSPACE"
           mkdir -p initrd_root/dev initrd_root/proc initrd_root/sys initrd_root/mnt
