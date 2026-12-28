@@ -19,9 +19,10 @@ def main():
 
     kaddr = 0x40080000
     raddr = 0x55000000
-    saddr = 0x00000000
+    saddr = 0x40f78000
     tags = 0x54000000
-    cmdline = b"console=tty0 console=ttyS0,921600n1 selinux=0 systemd.unified_cgroup_hierarchy=0 systemd.legacy_systemd_cgroup_controller=yes root=/dev/ram0 rw clk_ignore_unused"
+    os_ver = 0x2004063c
+    cmdline = b"bootopt=64S3,32N2,64N2 buildvariant=user loglevel=8 selinux=0 systemd.unified_cgroup_hierarchy=0 systemd.legacy_systemd_cgroup_controller=yes root=/dev/ram0 rw clk_ignore_unused"
 
     h = hashlib.sha1()
     h.update(kernel)
@@ -38,8 +39,8 @@ def main():
         len(ramdisk), raddr,
         0, saddr,
         tags, page,
-        0, 0,
-        b"oppo-a5s-linux".ljust(16, b"\x00")[:16],
+        0, os_ver,
+        b"".ljust(16, b"\x00"),
         cmdline.ljust(512, b"\x00")[:512],
         digest,
         b"\x00" * 1024,

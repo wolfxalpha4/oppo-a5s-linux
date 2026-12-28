@@ -48,6 +48,33 @@ jobs:
           sed -i 's|power/\$(CONFIG_MTK_PLATFORM)\\|power/$(MTK_PLATFORM)/|' drivers/devfreq/Makefile
           echo 'ccflags-y += -I$(srctree)/drivers/devfreq' >> drivers/devfreq/Makefile
 
+          # Fix mtkfb 32bpp fbcon palette (1<<32 UB -> black text), enforce 32px-aligned xres_virtual, BGRA order, and ext4 writeback BUG_ON
+          python3 - <<'PYEOF'
+          p = "drivers/misc/mediatek/video/mt6765/videox/mtkfb.c"
+          s = open(p).read()
+          assert "m = 1 << bpp;" in s
+          assert "if (var->xres_virtual < var->xres)\n\t\tvar->xres_virtual = var->xres;" in s
+          assert "#if 0\n\tvar.red.offset = 16;" in s
+          s = s.replace("m = 1 << bpp;", "m = (bpp >= 32) ? 256 : (1U << bpp);", 1)
+          s = s.replace(
+              "if (var->xres_virtual < var->xres)\n\t\tvar->xres_virtual = var->xres;",
+              "if (var->xres_virtual < ALIGN_TO(var->xres, MTK_FB_ALIGNMENT))\n\t\tvar->xres_virtual = ALIGN_TO(var->xres, MTK_FB_ALIGNMENT);",
+              1,
+          )
+          s = s.replace("#if 0\n\tvar.red.offset = 16;", "#if 1\n\tvar.red.offset = 16;", 1)
+          open(p, "w").write(s)
+
+          e = "fs/ext4/inode.c"
+          es = open(e).read()
+          assert "wait_on_page_writeback(page);\n\t\t\tBUG_ON(PageWriteback(page));" in es
+          es = es.replace(
+              "wait_on_page_writeback(page);\n\t\t\tBUG_ON(PageWriteback(page));",
+              "wait_on_page_writeback(page);\n\t\t\tif (PageWriteback(page)) {\n\t\t\t\tunlock_page(page);\n\t\t\t\tcontinue;\n\t\t\t}",
+              1,
+          )
+          open(e, "w").write(es)
+          PYEOF
+
           for p in \
             4.14/fix-ath9k-naming-conflict.patch \
             4.14/add-wifi-injection-4.14.patch
