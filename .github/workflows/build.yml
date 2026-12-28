@@ -50,20 +50,14 @@ jobs:
 
           for p in \
             4.14/fix-ath9k-naming-conflict.patch \
-            4.14/add-wifi-injection-4.14.patch \
-            4.09/add-rtl88xxau-5.6.4.2-drivers.patch
+            4.14/add-wifi-injection-4.14.patch
           do
             echo "Applying $p..."
             curl -sSL "https://gitlab.com/kalilinux/nethunter/build-scripts/kali-nethunter-kernel-builder/-/raw/main/patches/$p" | patch -p1
           done
 
-          if [ -d drivers/net/wireless/realtek/rtl8812au ]; then
-            find drivers/net/wireless/realtek/rtl8812au -type f -exec sed -i 's/\bis_space\b/rtw_is_space/g' {} +
-          fi
-
           mkdir -p "$GITHUB_WORKSPACE/kout"
           cp "$GITHUB_WORKSPACE/kernel.config" "$GITHUB_WORKSPACE/kout/.config"
-          ./scripts/config --file "$GITHUB_WORKSPACE/kout/.config" --enable 88XXAU
           make O="$GITHUB_WORKSPACE/kout" ARCH=arm64 CROSS_COMPILE="$GITHUB_WORKSPACE/gcc49/bin/aarch64-linux-android-" HOSTCFLAGS="-fcommon" ODM_WT_EDIT=yes python=python2 olddefconfig
           make O="$GITHUB_WORKSPACE/kout" ARCH=arm64 CROSS_COMPILE="$GITHUB_WORKSPACE/gcc49/bin/aarch64-linux-android-" HOSTCFLAGS="-fcommon" ODM_WT_EDIT=yes python=python2 kernelrelease
 
