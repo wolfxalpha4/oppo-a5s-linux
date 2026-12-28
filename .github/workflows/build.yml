@@ -48,13 +48,14 @@ jobs:
           sed -i 's|power/\$(CONFIG_MTK_PLATFORM)\\|power/$(MTK_PLATFORM)/|' drivers/devfreq/Makefile
           echo 'ccflags-y += -I$(srctree)/drivers/devfreq' >> drivers/devfreq/Makefile
 
-          # Fix mtkfb 32bpp fbcon palette (1<<32 UB -> black text), enforce 32px-aligned xres_virtual, BGRA order, and ext4 writeback BUG_ON
+          # Fix mtkfb 32bpp fbcon palette (1<<32 UB -> black text), enforce 32px-aligned xres_virtual, BGRA order, skip redundant set_par reprobe, and ext4 writeback/buffer BUG_ONs
           python3 - <<'PYEOF'
           p = "drivers/misc/mediatek/video/mt6765/videox/mtkfb.c"
           s = open(p).read()
           assert "m = 1 << bpp;" in s
           assert "if (var->xres_virtual < var->xres)\n\t\tvar->xres_virtual = var->xres;" in s
           assert "#if 0\n\tvar.red.offset = 16;" in s
+          assert "DISPDBG(\"mtkfb_set_par, fb_layer.src_fmt=%x\\n\", fb_layer.src_fmt);" in s
           s = s.replace("m = 1 << bpp;", "m = (bpp >= 32) ? 256 : (1U << bpp);", 1)
           s = s.replace(
               "if (var->xres_virtual < var->xres)\n\t\tvar->xres_virtual = var->xres;",
@@ -62,17 +63,50 @@ jobs:
               1,
           )
           s = s.replace("#if 0\n\tvar.red.offset = 16;", "#if 1\n\tvar.red.offset = 16;", 1)
+          s = s.replace(
+              "DISPDBG(\"mtkfb_set_par, fb_layer.src_fmt=%x\\n\", fb_layer.src_fmt);",
+              "DISPDBG(\"mtkfb_set_par, fb_layer.src_fmt=%x\\n\", fb_layer.src_fmt);\n\n\tif (fb_layer_context.layer_enable &&\n\t    fb_layer_context.src_width == fb_layer.src_width &&\n\t    fb_layer_context.src_height == fb_layer.src_height &&\n\t    fb_layer_context.src_fmt == fb_layer.src_fmt)\n\t\tgoto out;",
+              1,
+          )
           open(p, "w").write(s)
 
           e = "fs/ext4/inode.c"
           es = open(e).read()
           assert "wait_on_page_writeback(page);\n\t\t\tBUG_ON(PageWriteback(page));" in es
+          assert "\t\t\thead = page_buffers(page);\n\t\t\terr = mpage_process_page_bufs" in es
+          assert "\tpage_bufs = page_buffers(page);\n\t/*" in es
+          assert "\t\t\tBUG_ON(!PageLocked(page));\n\t\t\tBUG_ON(PageWriteback(page));" in es
           es = es.replace(
               "wait_on_page_writeback(page);\n\t\t\tBUG_ON(PageWriteback(page));",
               "wait_on_page_writeback(page);\n\t\t\tif (PageWriteback(page)) {\n\t\t\t\tunlock_page(page);\n\t\t\t\tcontinue;\n\t\t\t}",
               1,
           )
+          es = es.replace(
+              "\t\t\thead = page_buffers(page);\n\t\t\terr = mpage_process_page_bufs",
+              "\t\t\tif (WARN_ON_ONCE(!page_has_buffers(page))) {\n\t\t\t\tClearPageDirty(page);\n\t\t\t\tunlock_page(page);\n\t\t\t\tcontinue;\n\t\t\t}\n\t\t\thead = page_buffers(page);\n\t\t\terr = mpage_process_page_bufs",
+              1,
+          )
+          es = es.replace(
+              "\tpage_bufs = page_buffers(page);\n\t/*",
+              "\tif (WARN_ON_ONCE(!page_has_buffers(page))) {\n\t\tClearPageDirty(page);\n\t\tunlock_page(page);\n\t\treturn 0;\n\t}\n\n\tpage_bufs = page_buffers(page);\n\t/*",
+              1,
+          )
+          es = es.replace(
+              "\t\t\tBUG_ON(!PageLocked(page));\n\t\t\tBUG_ON(PageWriteback(page));",
+              "\t\t\tBUG_ON(!PageLocked(page));\n\t\t\twait_on_page_writeback(page);",
+              1,
+          )
           open(e, "w").write(es)
+
+          pio = "fs/ext4/page-io.c"
+          ps = open(pio).read()
+          assert "\tBUG_ON(!PageLocked(page));\n\tBUG_ON(PageWriteback(page));" in ps
+          ps = ps.replace(
+              "\tBUG_ON(!PageLocked(page));\n\tBUG_ON(PageWriteback(page));",
+              "\tBUG_ON(!PageLocked(page));\n\twait_on_page_writeback(page);",
+              1,
+          )
+          open(pio, "w").write(ps)
           PYEOF
 
           for p in \
