@@ -1,0 +1,53 @@
+#!/bin/sh
+
+FB_BLANK="/sys/class/graphics/fb0/blank"
+FLAG="/run/screen_asleep"
+
+set_gov() {
+  for g in /sys/devices/system/cpu/cpufreq/policy*/scaling_governor; do
+    [ -w "$g" ] && echo "$1" > "$g" 2>/dev/null || true
+  done
+}
+
+wake_up() {
+  rm -f "$FLAG"
+  set_gov schedutil
+  [ -w "$FB_BLANK" ] && echo 0 > "$FB_BLANK" 2>/dev/null || true
+  for b in /sys/class/leds/lcd-backlight/brightness /sys/class/backlight/*/brightness; do
+    [ -w "$b" ] && echo 1200 > "$b" 2>/dev/null || true
+  done
+  killall -CONT fb_refresh 2>/dev/null || true
+}
+
+go_sleep() {
+  mkdir -p /run
+  touch "$FLAG"
+  killall -STOP fb_refresh 2>/dev/null || true
+  set_gov powersave
+  for b in /sys/class/leds/lcd-backlight/brightness /sys/class/backlight/*/brightness; do
+    [ -w "$b" ] && echo 0 > "$b" 2>/dev/null || true
+  done
+  [ -w "$FB_BLANK" ] && echo 4 > "$FB_BLANK" 2>/dev/null || true
+}
+
+case "$1" in
+  sleep)
+    go_sleep
+    ;;
+  wake)
+    wake_up
+    ;;
+  deep)
+    go_sleep
+    sync
+    [ -w /sys/power/state ] && echo mem > /sys/power/state 2>/dev/null || true
+    wake_up
+    ;;
+  *)
+    if [ ! -f "$FLAG" ]; then
+      go_sleep
+    else
+      wake_up
+    fi
+    ;;
+esac

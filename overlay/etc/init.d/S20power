@@ -1,0 +1,15 @@
+#!/bin/sh
+
+case "$1" in
+  start)
+    for g in /sys/devices/system/cpu/cpufreq/policy*/scaling_governor; do
+      [ -w "$g" ] && echo schedutil > "$g" 2>/dev/null || true
+    done
+    if [ -x /usr/bin/powerd ]; then
+      /usr/bin/powerd </dev/null >/dev/null 2>&1 &
+    fi
+    ;;
+  stop)
+    killall powerd 2>/dev/null || true
+    ;;
+esac

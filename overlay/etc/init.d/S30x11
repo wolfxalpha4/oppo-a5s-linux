@@ -1,0 +1,20 @@
+#!/bin/sh
+
+case "$1" in
+  start)
+    echo "Starting mtkfb refresher & X11 (Matchbox)..."
+    for b in /sys/class/leds/lcd-backlight/brightness /sys/class/backlight/*/brightness; do
+      [ -w "$b" ] && echo 1200 > "$b" 2>/dev/null || true
+    done
+    if [ -x /usr/bin/fb_refresh ]; then
+      /usr/bin/fb_refresh >/dev/null 2>&1 &
+      sleep 1
+    fi
+    if [ -x /usr/bin/startx ]; then
+      HOME=/root DISPLAY=:0 /usr/bin/startx /root/.xinitrc -- -nolisten tcp >/var/log/x11.log 2>&1 &
+    fi
+    ;;
+  stop)
+    killall Xorg matchbox-window-manager fluxbox fb_refresh 2>/dev/null || true
+    ;;
+esac
